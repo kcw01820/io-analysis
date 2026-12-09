@@ -8,7 +8,7 @@ const DEFAULT_DATA_FILES = [
   "2023년 산업연관표(연장표).xlsx"
 ];
 
-const worker = new Worker("./worker.js?v=6");
+const worker = new Worker("./worker.js?v=7");
 let msgCounter = 0;
 const pending = new Map();
 
@@ -20,7 +20,8 @@ const state = {
   structureData: null,
   sectorsByLevel: {},
   shocks: [],
-  simResult: null
+  simResult: null,
+  priceResult: null
 };
 
 function callWorker(action, payload = {}) {
@@ -150,6 +151,18 @@ function hideTooltip() {
 function switchTab(tabId) {
   const btn = document.querySelector(`.tab-btn[data-tab="${tabId}"]`);
   if (btn) btn.click();
+}
+
+function findSectorByKeywords(secs, codes, nameKeywords = []) {
+  for (const c of codes) {
+    const hit = secs.find((s) => s.code === c);
+    if (hit) return hit;
+  }
+  for (const kw of nameKeywords) {
+    const hit = secs.find((s) => s.name.includes(kw));
+    if (hit) return hit;
+  }
+  return null;
 }
 
 // 탭 전환
@@ -369,6 +382,7 @@ window.jumpToSector = async function (targetLevel, sectorCode) {
   state.shocks = [];
   renderShockList();
   resetSimulationView();
+  resetPriceView();
 
   await loadLevelData();
   switchTab("tab-linkage");
@@ -383,6 +397,7 @@ document.getElementById("globalLevelSelect").addEventListener("change", async (e
   state.shocks = [];
   renderShockList();
   resetSimulationView();
+  resetPriceView();
   await loadLevelData();
 });
 
@@ -391,6 +406,7 @@ document.getElementById("globalModelType").addEventListener("change", async (e) 
   if (!state.currentLevel) return;
   await loadSectorDetail();
   if (state.shocks.length > 0) await runSimulation();
+  if (state.priceResult) await runPriceSimulation();
 
   const activeTab = document.querySelector(".tab-btn.active")?.dataset.tab;
   if (activeTab === "tab-structure" || activeTab === "tab-data") {
@@ -431,12 +447,12 @@ function renderMacroKpis(data) {
 
 document.getElementById("structureChartMetric").addEventListener("change", renderStructureBarChart);
 
-function bindBarTooltips(container, items, isPct) {
+function bindBarTooltips(container, items, isPct, pctDigits = 2) {
   container.querySelectorAll(".bar-row").forEach((row, idx) => {
     const item = items[idx];
     if (!item) return;
     const tipHtml = isPct
-      ? `<strong>[${escapeHtml(item.code)}] ${escapeHtml(item.name)}</strong><br/>수치: ${fmtNum(item.val, 2)}%`
+      ? `<strong>[${escapeHtml(item.code)}] ${escapeHtml(item.name)}</strong><br/>수치: ${item.val > 0 && pctDigits === 3 ? "+" : ""}${fmtNum(item.val, pctDigits)}%`
       : `<strong>[${escapeHtml(item.code)}] ${escapeHtml(item.name)}</strong><br/>금액: ${fmtNum(item.val)} 백만원 (${fmtJo(item.val)})`;
     row.addEventListener("mouseenter", (e) => showTooltip(e, tipHtml));
     row.addEventListener("mousemove", (e) => showTooltip(e, tipHtml));
@@ -517,8 +533,9 @@ function populateSectorSelectors() {
   sSel.innerHTML = filtered.map((s) => `<option value="${escapeHtml(s.code)}">[${escapeHtml(s.code)}] ${escapeHtml(s.name)}</option>`).join("");
   if (filtered.some((s) => s.code === prev)) sSel.value = prev;
 
-  const simSel = document.getElementById("simSectorSelect");
-  simSel.innerHTML = secs.map((s) => `<option value="${escapeHtml(s.code)}">[${escapeHtml(s.code)}] ${escapeHtml(s.name)}</option>`).join("");
+  const optionsHtml = secs.map((s) => `<option value="${escapeHtml(s.code)}">[${escapeHtml(s.code)}] ${escapeHtml(s.name)}</option>`).join("");
+  document.getElementById("simSectorSelect").innerHTML = optionsHtml;
+  document.getElementById("priceSectorSelect").innerHTML = optionsHtml;
 }
 
 document.getElementById("sectorFilterInput").addEventListener("input", populateSectorSelectors);
@@ -653,7 +670,7 @@ function renderQuadrantChart(points) {
   });
 }
 
-// TAB 3: 시뮬레이션
+// TAB 3: 수요 시뮬레이션
 document.getElementById("simShockInput").addEventListener("input", (e) => {
   const v = Number(e.target.value);
   document.getElementById("simAmountPreview").textContent =
@@ -722,7 +739,6 @@ window.removeShock = (idx) => {
   renderShockList();
 };
 
-// 프리셋 시나리오
 document.querySelectorAll("[data-preset]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const secs = state.sectorsByLevel[state.currentLevel] || [];
@@ -731,36 +747,24 @@ document.querySelectorAll("[data-preset]").forEach((btn) => {
       return;
     }
 
-    const findSec = (codes, nameKeywords = []) => {
-      for (const c of codes) {
-        const hit = secs.find((s) => s.code === c);
-        if (hit) return hit;
-      }
-      for (const kw of nameKeywords) {
-        const hit = secs.find((s) => s.name.includes(kw));
-        if (hit) return hit;
-      }
-      return null;
-    };
-
     const p = btn.dataset.preset;
     state.shocks = [];
 
     if (p === "semi_plus" || p === "semi_minus") {
       const amt = p === "semi_plus" ? 10_000_000 : -10_000_000;
-      const s = findSec(["3102", "310", "31", "C09"], ["반도체", "전자"]);
+      const s = findSectorByKeywords(secs, ["3102", "310", "31", "C09"], ["반도체", "전자"]);
       if (s) state.shocks.push({ code: s.code, name: s.name, amount: amt });
     } else if (p === "ev") {
-      const s1 = findSec(["4012", "401", "40", "C12"], ["자동차", "운송장비"]);
-      const s2 = findSec(["3730", "373", "37", "C10"], ["전지", "전기장비"]);
+      const s1 = findSectorByKeywords(secs, ["4012", "401", "40", "C12"], ["자동차", "운송장비"]);
+      const s2 = findSectorByKeywords(secs, ["3730", "373", "37", "C10"], ["전지", "전기장비"]);
       if (s1) state.shocks.push({ code: s1.code, name: s1.name, amount: 3_000_000 });
       if (s2 && (!s1 || s2.code !== s1.code)) state.shocks.push({ code: s2.code, name: s2.name, amount: 2_000_000 });
     } else if (p === "soc") {
-      const s = findSec(["5111", "51", "F"], ["건설", "토목"]);
+      const s = findSectorByKeywords(secs, ["5111", "51", "F"], ["건설", "토목"]);
       if (s) state.shocks.push({ code: s.code, name: s.name, amount: 3_000_000 });
     } else if (p === "service") {
-      const s1 = findSec(["5811", "581", "58", "I"], ["음식", "숙박"]);
-      const s2 = findSec(["5500", "55", "H"], ["운송", "운수"]);
+      const s1 = findSectorByKeywords(secs, ["5811", "581", "58", "I"], ["음식", "숙박"]);
+      const s2 = findSectorByKeywords(secs, ["5500", "55", "H"], ["운송", "운수"]);
       if (s1) state.shocks.push({ code: s1.code, name: s1.name, amount: 1_200_000 });
       if (s2 && (!s1 || s2.code !== s1.code)) state.shocks.push({ code: s2.code, name: s2.name, amount: 800_000 });
     }
@@ -834,7 +838,155 @@ async function runSimulation() {
   `).join("");
 }
 
-// TAB 4: 정합성 검증 및 드릴다운
+// TAB 4: 물가 파급 모형 (업그레이드)
+function togglePriceSectorSelect() {
+  const type = document.getElementById("priceShockType").value;
+  const sel = document.getElementById("priceSectorSelect");
+  if (type === "sector") sel.classList.remove("hidden");
+  else sel.classList.add("hidden");
+}
+
+document.getElementById("priceShockType").addEventListener("change", togglePriceSectorSelect);
+
+function resetPriceView() {
+  state.priceResult = null;
+  document.getElementById("priceNoteBox").classList.add("hidden");
+  document.querySelectorAll("#priceKpiGrid .kpi-card").forEach((c) => {
+    c.querySelector(".kpi-val").textContent = "-";
+    c.querySelector(".kpi-unit").textContent = "-";
+  });
+  document.getElementById("priceBarChart").innerHTML = "";
+  document.querySelector("#priceResultTable tbody").innerHTML =
+    `<tr><td colspan="5" class="empty-cell">시나리오를 선택해 물가 파급을 계산해 보세요.</td></tr>`;
+}
+
+document.querySelectorAll("[data-price-preset]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const secs = state.sectorsByLevel[state.currentLevel] || [];
+    if (!secs.length) {
+      alert("먼저 Excel 자료를 불러오세요.");
+      return;
+    }
+
+    const p = btn.dataset.pricePreset;
+    const typeSel = document.getElementById("priceShockType");
+    const pctInput = document.getElementById("priceShockPct");
+    const secSel = document.getElementById("priceSectorSelect");
+
+    if (p === "import_plus") {
+      typeSel.value = "import";
+      pctInput.value = "10";
+    } else if (p === "import_minus") {
+      typeSel.value = "import";
+      pctInput.value = "-10";
+    } else if (p === "wage_plus") {
+      typeSel.value = "wage";
+      pctInput.value = "10";
+    } else if (p === "energy_elec") {
+      const s = findSectorByKeywords(secs, ["4511", "451", "45", "D"], ["전력", "전기, 가스", "전기"]);
+      if (!s) {
+        alert("현재 분류표에서 전력·가스 부문을 찾지 못했습니다.");
+        return;
+      }
+      typeSel.value = "sector";
+      secSel.value = s.code;
+      pctInput.value = "10";
+    } else if (p === "energy_oil") {
+      const s = findSectorByKeywords(secs, ["2301", "230", "23", "C05"], ["석유정제", "석유제품", "석탄 및 석유", "석유"]);
+      if (!s) {
+        alert("현재 분류표에서 석유제품 부문을 찾지 못했습니다.");
+        return;
+      }
+      typeSel.value = "sector";
+      secSel.value = s.code;
+      pctInput.value = "10";
+    }
+
+    togglePriceSectorSelect();
+    runPriceSimulation();
+  });
+});
+
+document.getElementById("btnRunPriceSim").addEventListener("click", runPriceSimulation);
+
+async function runPriceSimulation() {
+  if (!state.currentLevel) {
+    alert("먼저 Excel 자료를 불러오세요.");
+    return;
+  }
+  const shock_type = document.getElementById("priceShockType").value;
+  const sector_code = document.getElementById("priceSectorSelect").value;
+  const rawPct = document.getElementById("priceShockPct").value.trim();
+  const pct = Number(rawPct);
+  if (rawPct === "" || Number.isNaN(pct) || pct === 0) {
+    alert("0이 아닌 변동률(%)을 입력하세요.");
+    return;
+  }
+
+  const res = await callWorker("run_price_simulation", {
+    level: state.currentLevel,
+    model_type: state.modelType,
+    shock_type,
+    pct,
+    sector_code
+  });
+  if (res.error) {
+    alert(res.error);
+    return;
+  }
+  state.priceResult = res;
+
+  const noteBox = document.getElementById("priceNoteBox");
+  if (res.note) {
+    noteBox.classList.remove("hidden");
+    noteBox.textContent = `[참고] ${res.note}`;
+  } else {
+    noteBox.classList.add("hidden");
+  }
+
+  const k = res.kpi;
+  const cards = document.querySelectorAll("#priceKpiGrid .kpi-card");
+  const fmtPctSign = (v) => `${v > 0 ? "+" : ""}${fmtNum(v, 3)}%`;
+  const vals = [
+    [res.shock_label, "레온티에프 가격파급 모형"],
+    [fmtPctSign(k.avg_all_pct), `${k.avg_sub_label}: ${fmtPctSign(k.avg_sub_pct)}`],
+    [fmtPctSign(k.top_pct), `[${k.top_code}] ${k.top_name}`],
+    [`${k.affected_cnt}개`, `전체 ${k.total_sectors}개 부문 중 ±0.1% 이상`]
+  ];
+  cards.forEach((c, i) => {
+    c.querySelector(".kpi-val").textContent = vals[i][0];
+    c.querySelector(".kpi-unit").textContent = vals[i][1];
+  });
+
+  // 막대그래프는 특정 산업 외생화 시 자기 자신(10%) 제외하고 타 산업 파급 상위 10개 표시
+  const chartRows = res.results.filter((r) => !r.is_exog).slice(0, 10);
+  const maxAbs = Math.max(...chartRows.map((r) => Math.abs(r.total_pct)), 0.01);
+  const box = document.getElementById("priceBarChart");
+  box.innerHTML = chartRows.map((r) => {
+    const w = Math.min(100, (Math.abs(r.total_pct) / maxAbs) * 100);
+    return `
+      <div class="bar-row">
+        <div class="bar-name">${escapeHtml(r.code)} ${escapeHtml(r.name)}</div>
+        <div class="bar-track"><div class="bar-fill ${r.total_pct < 0 ? "neg" : ""}" style="width:${w}%"></div></div>
+        <div class="bar-val">${r.total_pct > 0 ? "+" : ""}${fmtNum(r.total_pct, 2)}%</div>
+      </div>
+    `;
+  }).join("");
+
+  bindBarTooltips(box, chartRows.map((r) => ({ code: r.code, name: r.name, val: r.total_pct })), true, 3);
+
+  document.querySelector("#priceResultTable tbody").innerHTML = res.results.slice(0, 120).map((r) => `
+    <tr>
+      <td><code>${escapeHtml(r.code)}</code></td>
+      <td>${escapeHtml(r.name)}${r.is_exog ? ' <span class="badge-ok" style="margin-left:6px;">원가충격 대상</span>' : ""}</td>
+      <td class="num">${r.direct_pct > 0 ? "+" : ""}${fmtNum(r.direct_pct, 3)}%</td>
+      <td class="num">${r.indirect_pct > 0 ? "+" : ""}${fmtNum(r.indirect_pct, 3)}%</td>
+      <td class="num"><strong>${r.total_pct > 0 ? "+" : ""}${fmtNum(r.total_pct, 3)}%</strong></td>
+    </tr>
+  `).join("");
+}
+
+// TAB 5: 정합성 검증 및 드릴다운
 async function loadVerification() {
   const res = await callWorker("verify_all");
   document.querySelector("#verifyTable tbody").innerHTML = res.rows.map((r) => `
@@ -909,4 +1061,13 @@ document.getElementById("btnExportSimCsv").addEventListener("click", () => {
     r.code, r.name, r.direct, r.indirect, r.total_prod, r.share, r.va, r.wage, r.imp
   ]);
   downloadCsv(`IO_2023_simulation_${state.currentLevel}.csv`, headers, rows);
+});
+
+document.getElementById("btnExportPriceCsv").addEventListener("click", () => {
+  if (!state.priceResult) return;
+  const headers = ["코드", "산업명", "직접원가효과(%)", "간접파급효과(%)", "총물가변동률(%)"];
+  const rows = state.priceResult.results.map((r) => [
+    r.code, r.name, r.direct_pct, r.indirect_pct, r.total_pct
+  ]);
+  downloadCsv(`IO_2023_price_${state.currentLevel}_${state.priceResult.shock_type}.csv`, headers, rows);
 });
