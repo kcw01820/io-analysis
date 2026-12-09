@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>산업연관표 분석 웹앱</title>
-  <link rel="stylesheet" href="./style.css?v=11" />
+  <link rel="stylesheet" href="./style.css?v=12" />
 </head>
 <body>
   <header class="topbar">
@@ -29,7 +29,7 @@
       <span class="landing-tag">2023년 한국은행 산업연관표 · 연장표</span>
       <h1 class="landing-title">산업연관표 분석 웹앱</h1>
       <p class="landing-desc">
-        대·중·소·기본부문 투입산출표 기반 산업구조, 전후방 연쇄효과 및 경제파급 시뮬레이션
+        대·중·소·기본부문 투입산출표 기반 산업구조, 전후방 연쇄효과, 수요·물가 파급 시뮬레이션
       </p>
 
       <div class="landing-actions">
@@ -49,6 +49,7 @@
         <button class="tab-btn active" data-tab="tab-structure">거시 · 산업 구조</button>
         <button class="tab-btn" data-tab="tab-linkage">산업연관 · 전후방</button>
         <button class="tab-btn" data-tab="tab-simulation">시뮬레이션</button>
+        <button class="tab-btn" data-tab="tab-price">물가 파급</button>
         <button class="tab-btn" data-tab="tab-verify">정합성 · 드릴다운</button>
         <button class="tab-btn" data-tab="tab-data">원자료 · 상품분류</button>
       </nav>
@@ -275,7 +276,72 @@
       </div>
     </section>
 
-    <!-- TAB 4: 정합성 검증 및 드릴다운 -->
+    <!-- TAB 4: 물가 파급 모형 (업그레이드) -->
+    <section id="tab-price" class="tab-panel">
+      <div class="card">
+        <div class="card-head">
+          <h2>원가 · 물가 파급 시나리오 <span class="head-unit">(단위: %)</span></h2>
+        </div>
+
+        <div class="preset-group">
+          <button class="btn btn-chip" data-price-preset="import_plus">환율(수입물가) +10%</button>
+          <button class="btn btn-chip neg" data-price-preset="import_minus">환율(수입물가) -10%</button>
+          <button class="btn btn-chip" data-price-preset="wage_plus">임금 +10%</button>
+          <button class="btn btn-chip" data-price-preset="energy_elec">전력·가스 +10%</button>
+          <button class="btn btn-chip" data-price-preset="energy_oil">석유정제품 +10%</button>
+        </div>
+
+        <div class="toolbar">
+          <select id="priceShockType" aria-label="충격 유형">
+            <option value="import">환율 · 수입물가 변동</option>
+            <option value="wage">전 산업 임금 변동</option>
+            <option value="sector">특정 산업 가격 변동</option>
+          </select>
+          <select id="priceSectorSelect" class="wide-select hidden" aria-label="원가 상승 산업 선택"></select>
+          <div class="input-with-unit">
+            <input id="priceShockPct" type="number" step="1" value="10" placeholder="변동률(%)" style="width:110px;" />
+            <span class="unit-preview">% 변동</span>
+          </div>
+          <button id="btnRunPriceSim" class="btn btn-primary">물가 파급 계산</button>
+        </div>
+        <div id="priceNoteBox" class="alert-warn hidden"></div>
+      </div>
+
+      <div id="priceKpiGrid" class="kpi-grid kpi-3" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+        <div class="kpi-card"><div class="kpi-title">적용 시나리오</div><div class="kpi-val">-</div><div class="kpi-unit">-</div></div>
+        <div class="kpi-card"><div class="kpi-title">전 산업 평균 물가 변동</div><div class="kpi-val">-</div><div class="kpi-unit">총산출 가중평균</div></div>
+        <div class="kpi-card"><div class="kpi-title">가장 크게 영향받는 산업</div><div class="kpi-val">-</div><div class="kpi-unit">-</div></div>
+        <div class="kpi-card"><div class="kpi-title">0.1% 이상 변동 산업 수</div><div class="kpi-val">-</div><div class="kpi-unit">-</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>물가 파급 상위 10개 산업 <span class="head-unit">(단위: %)</span></h2>
+          <button id="btnExportPriceCsv" class="btn btn-outline">CSV 저장</button>
+        </div>
+        <div id="priceBarChart" class="bar-chart"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>산업별 물가 파급 상세 <span class="head-unit">(단위: %)</span></h2></div>
+        <div class="table-scroll tall">
+          <table id="priceResultTable" class="data-table">
+            <thead>
+              <tr>
+                <th>코드</th>
+                <th>산업명</th>
+                <th class="num">직접 원가효과(%)</th>
+                <th class="num">간접 파급효과(%)</th>
+                <th class="num">총 물가변동률(%)</th>
+              </tr>
+            </thead>
+            <tbody><tr><td colspan="5" class="empty-cell">시나리오를 선택해 물가 파급을 계산해 보세요.</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: 정합성 검증 및 드릴다운 -->
     <section id="tab-verify" class="tab-panel">
       <div class="card">
         <div class="card-head"><h2>투입산출 균형 검증 <span class="head-unit">(단위: 백만원)</span></h2></div>
@@ -329,7 +395,7 @@
       </div>
     </section>
 
-    <!-- TAB 5: 원자료 및 상품분류 -->
+    <!-- TAB 6: 원자료 및 상품분류 -->
     <section id="tab-data" class="tab-panel">
       <div class="card">
         <div class="card-head"><h2>Excel 시트 탐색기</h2></div>
@@ -372,6 +438,6 @@
 
   <div id="chartTooltip" class="chart-tooltip hidden"></div>
 
-  <script src="./app.js?v=11"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>
