@@ -62,6 +62,9 @@ self.onmessage = async (event) => {
     } else if (action === "run_simulation") {
       pyodide.globals.set("_arg_json", JSON.stringify(payload));
       resultJson = pyodide.runPython("model.run_simulation(_arg_json)");
+    } else if (action === "run_price_simulation") {
+      pyodide.globals.set("_arg_json", JSON.stringify(payload));
+      resultJson = pyodide.runPython("model.run_price_simulation(_arg_json)");
     } else if (action === "verify_all") {
       resultJson = pyodide.runPython("model.verify_all_levels()");
     } else if (action === "drilldown") {
