@@ -180,7 +180,6 @@ def try_parse_io_table(filename, sheet_name, rows):
     in_va = False
     for r in rows[code_row_idx + 2:]:
         r_code = clean_str(r[0]) if len(r) > 0 else ""
-        r_name = clean_str(r[1]) if len(r) > 1 else ""
         if not r_code:
             continue
         if r_code in NON_SECTOR_ROW_CODES:
@@ -252,19 +251,16 @@ def load_excel_file(filename, path):
         rows = [tuple(r) for r in ws.iter_rows(values_only=True)]
         wb_info["raw_rows"][sname] = rows
 
-        # 1) 상품분류 시트 판별
         if not CLASSIFICATION["loaded"] and ("상품분류" in filename or any("기본부문" in clean_str(c) for r in rows[:5] for c in r[:8])):
             if try_parse_classification(rows):
                 wb_info["detected_type"] = "classification"
 
-        # 2) 투입산출표 시트 판별
         io_parsed = try_parse_io_table(filename, sname, rows)
         if io_parsed is not None:
             lvl = io_parsed["level"]
             IO_TABLES[lvl] = io_parsed
             parsed_level = lvl
             wb_info["detected_type"] = f"io_{lvl}"
-            # 캐시 무효화
             for k in list(LEONTIEF_CACHE.keys()):
                 if k[0] == lvl:
                     del LEONTIEF_CACHE[k]
@@ -316,7 +312,6 @@ def get_sheet_preview(arg_json):
     total_rows = len(rows)
     max_cols = max((len(r) for r in rows[:20]), default=0)
 
-    # 너무 넓은 열(380부문 등)은 앞 25개 열 위주로 보여주고 검색 시 매칭 열 정보 포함
     display_cols = min(max_cols, 18)
     filtered = []
     for idx, r in enumerate(rows):
@@ -388,10 +383,8 @@ def compute_leontief(level, model_type="domestic_est"):
     VA = t["va_rows"].get("9690", np.zeros(n))
     Comp = t["va_rows"].get("9610", np.zeros(n))
 
-    # 기술투입계수 행렬 A (총산출 0인 부문은 열 전체 0 처리)
     A = np.divide(Z, X[None, :], out=np.zeros_like(Z), where=X[None, :] > 0)
 
-    # 국내수요 대비 수입비율 m_i = M_i / (총수요_i - 수출_i)
     dom_demand = TotalD - E
     m = np.divide(M, dom_demand, out=np.zeros(n), where=dom_demand > 0)
     m = np.clip(m, 0.0, 1.0)
@@ -406,16 +399,14 @@ def compute_leontief(level, model_type="domestic_est"):
     I = np.eye(n, dtype=np.float64)
     L = np.linalg.solve(I - Ad, I)
 
-    # 부가가치율 및 피용자보수율
     v = np.divide(VA, X, out=np.zeros(n), where=X > 0)
     w = np.divide(Comp, X, out=np.zeros(n), where=X > 0)
 
-    prod_mult = L.sum(axis=0)                  # 생산유발계수 (열합)
-    va_mult = (v[:, None] * L).sum(axis=0)     # 부가가치유발계수
-    wage_mult = (w[:, None] * L).sum(axis=0)   # 피용자보수유발계수
-    imp_mult = (Am @ L).sum(axis=0)            # 간접 수입유발계수 (국내생산 1단위당 유발 수입)
+    prod_mult = L.sum(axis=0)
+    va_mult = (v[:, None] * L).sum(axis=0)
+    wage_mult = (w[:, None] * L).sum(axis=0)
+    imp_mult = (Am @ L).sum(axis=0)
 
-    # 영향력계수(후방연쇄) 및 감응도계수(전방연쇄)
     col_sums = L.sum(axis=0)
     row_sums = L.sum(axis=1)
     mean_all = float(col_sums.mean()) if n > 0 else 1.0
@@ -449,7 +440,6 @@ def get_structure_analysis(arg_json):
     X = t["supply_cols"]["9310"]
     M = t["supply_cols"]["9329"]
     TotalS = t["supply_cols"]["9390"]
-    IntD = t["supply_cols"]["9090"]
     FD = t["fd_cols"]["9190"]
     E = t["fd_cols"]["9140"]
     VA = t["va_rows"].get("9690", np.zeros(n))
@@ -463,7 +453,6 @@ def get_structure_analysis(arg_json):
     sum_E = float(E.sum())
     sum_FD = float(FD.sum())
 
-    # 최종수요 및 부가가치 항목별 합계
     fd_breakdown = []
     for c in ["9111", "9112", "9121", "9122", "9131", "9132", "9140"]:
         val = float(t["fd_cols"][c].sum())
@@ -541,10 +530,7 @@ def get_sector_detail(arg_json):
 
     t = IO_TABLES[level]
     idx_list = [i for i, s in enumerate(t["sectors"]) if s["code"] == code]
-    if not idx_list:
-        idx = 0
-    else:
-        idx = idx_list[0]
+    idx = idx_list[0] if idx_list else 0
 
     sec = t["sectors"][idx]
     Z = t["Z"]
@@ -557,7 +543,6 @@ def get_sector_detail(arg_json):
     va_j = float(VA[idx])
     ii_j = float(IntIn[idx])
 
-    # 후방 투입구조 Top 10 (j열)
     col_vals = Z[:, idx]
     up_order = np.argsort(-col_vals)
     upstream = []
@@ -573,7 +558,6 @@ def get_sector_detail(arg_json):
             "share": safe_num(val / ii_j * 100 if ii_j else 0.0, 2)
         })
 
-    # 전방 배분구조 Top 10 (i행)
     row_vals = Z[idx, :]
     down_order = np.argsort(-row_vals)
     downstream = []
@@ -589,7 +573,6 @@ def get_sector_detail(arg_json):
             "share": safe_num(val / x_j * 100 if x_j > 0 else 0.0, 2)
         })
 
-    # 생산유발 파급 Top 10 (L[:, idx])
     l_col = leo["L"][:, idx]
     l_sum = float(l_col.sum())
     l_order = np.argsort(-l_col)
@@ -605,7 +588,6 @@ def get_sector_detail(arg_json):
             "share": safe_num(val / l_sum * 100 if l_sum else 0.0, 2)
         })
 
-    # 4분면 산점도 데이터 (전체 부문)
     scatter = []
     for i, s in enumerate(t["sectors"]):
         scatter.append({
@@ -639,7 +621,7 @@ def run_simulation(arg_json):
     req = json.loads(arg_json)
     level = req.get("level", "")
     model_type = req.get("model_type", "domestic_est")
-    shocks = req.get("shocks", [])  # [{code, amount}]
+    shocks = req.get("shocks", [])
 
     if level not in IO_TABLES:
         return json_dumps_safe({"error": "분류표가 로드되지 않았습니다."})
@@ -660,7 +642,7 @@ def run_simulation(arg_json):
     dX_indirect = dX - dY
     dV = leo["v"] * dX
     dW = leo["w"] * dX
-    dM = (leo["Am"] @ dX)  # 중간재 유발 수입액
+    dM = (leo["Am"] @ dX)
 
     total_dy = float(dY.sum())
     total_dx = float(dX.sum())
@@ -699,6 +681,123 @@ def run_simulation(arg_json):
     })
 
 
+def run_price_simulation(arg_json):
+    req = json.loads(arg_json)
+    level = req.get("level", "")
+    model_type = req.get("model_type", "domestic_est")
+    shock_type = req.get("shock_type", "import")  # "import", "wage", "sector"
+    pct = to_float(req.get("pct", 10.0))
+    sector_code = req.get("sector_code", "")
+
+    if level not in IO_TABLES:
+        return json_dumps_safe({"error": "분류표가 로드되지 않았습니다."})
+
+    t = IO_TABLES[level]
+    n = t["n"]
+    X = t["supply_cols"]["9310"]
+    rate = pct / 100.0
+    note = ""
+
+    # 수입물가 충격은 수입투입행렬 Am이 필요하므로 국산거래표 추정 모형 사용
+    eff_model = model_type
+    if shock_type == "import" and model_type != "domestic_est":
+        eff_model = "domestic_est"
+        note = "총거래표에는 수입 원가가 분리되지 않아 국산거래표 추정(수입비율 반영) 기준으로 계산했습니다."
+
+    leo = compute_leontief(level, eff_model)
+    Ad = leo["Ad"]
+    Am = leo["Am"]
+    L = leo["L"]
+    w = leo["w"]
+
+    if shock_type == "import":
+        direct_cost = rate * Am.sum(axis=0)
+        dp = L.T @ direct_cost
+        direct_arr = direct_cost
+        indirect_arr = dp - direct_arr
+        shock_label = f"수입물가(환율) {pct:+.1f}%"
+        exog_idx = None
+    elif shock_type == "wage":
+        direct_cost = rate * w
+        dp = L.T @ direct_cost
+        direct_arr = direct_cost
+        indirect_arr = dp - direct_arr
+        shock_label = f"전 산업 임금 {pct:+.1f}%"
+        exog_idx = None
+    elif shock_type == "sector":
+        idx_list = [i for i, s in enumerate(t["sectors"]) if s["code"] == sector_code]
+        if not idx_list:
+            return json_dumps_safe({"error": "선택한 산업을 찾을 수 없습니다."})
+        k = idx_list[0]
+        exog_idx = k
+        dp = np.zeros(n, dtype=np.float64)
+        direct_arr = np.zeros(n, dtype=np.float64)
+        dp[k] = rate
+        direct_arr[k] = rate
+
+        if n > 1:
+            mask = np.array([i for i in range(n) if i != k], dtype=int)
+            Ad_sub = Ad[np.ix_(mask, mask)]
+            rhs = rate * Ad[k, mask]
+            dp_sub = np.linalg.solve(np.eye(n - 1, dtype=np.float64) - Ad_sub.T, rhs)
+            dp[mask] = dp_sub
+            direct_arr[mask] = rhs
+
+        indirect_arr = dp - direct_arr
+        sec_name = t["sectors"][k]["name"]
+        shock_label = f"[{t['sectors'][k]['code']}] {sec_name} {pct:+.1f}%"
+    else:
+        return json_dumps_safe({"error": "지원하지 않는 물가 충격 유형입니다."})
+
+    dp_pct = dp * 100.0
+    direct_pct = direct_arr * 100.0
+    indirect_pct = indirect_arr * 100.0
+
+    sum_X = float(X.sum())
+    avg_all_pct = float((dp_pct * X).sum() / sum_X) if sum_X > 0 else 0.0
+
+    if exog_idx is not None:
+        mask = np.array([i for i in range(n) if i != exog_idx], dtype=int)
+        sum_X_other = float(X[mask].sum())
+        avg_other_pct = float((dp_pct[mask] * X[mask]).sum() / sum_X_other) if sum_X_other > 0 else 0.0
+        # 타 산업 기준 최대 상승
+        top_idx = int(mask[np.argmax(np.abs(dp_pct[mask]))]) if len(mask) else exog_idx
+    else:
+        avg_other_pct = float((direct_pct * X).sum() / sum_X) if sum_X > 0 else 0.0
+        top_idx = int(np.argmax(np.abs(dp_pct))) if n > 0 else 0
+
+    affected_cnt = int(np.sum(np.abs(dp_pct) >= 0.1))
+
+    order = np.argsort(-np.abs(dp_pct))
+    results = []
+    for i in order:
+        results.append({
+            "code": t["sectors"][i]["code"],
+            "name": t["sectors"][i]["name"],
+            "direct_pct": safe_num(direct_pct[i], 3),
+            "indirect_pct": safe_num(indirect_pct[i], 3),
+            "total_pct": safe_num(dp_pct[i], 3),
+            "is_exog": (exog_idx is not None and i == exog_idx)
+        })
+
+    return json_dumps_safe({
+        "shock_label": shock_label,
+        "shock_type": shock_type,
+        "note": note,
+        "kpi": {
+            "avg_all_pct": safe_num(avg_all_pct, 3),
+            "avg_sub_pct": safe_num(avg_other_pct, 3),
+            "avg_sub_label": "타 산업 평균 파급률" if exog_idx is not None else "직접 원가상승 평균",
+            "top_code": t["sectors"][top_idx]["code"],
+            "top_name": t["sectors"][top_idx]["name"],
+            "top_pct": safe_num(dp_pct[top_idx], 3),
+            "affected_cnt": affected_cnt,
+            "total_sectors": n
+        },
+        "results": results
+    })
+
+
 def verify_all_levels():
     rows = []
     for lvl in ["major33", "mid83", "minor165", "basic380"]:
@@ -708,7 +807,6 @@ def verify_all_levels():
         sum_out = float(t["supply_cols"]["9310"].sum())
         sum_in = float(t["va_rows"].get("9790", np.zeros(t["n"])).sum())
         sum_sup = float(t["supply_cols"]["9390"].sum())
-        sum_dem = float(t["supply_cols"]["9290"].sum())
         sum_va = float(t["va_rows"].get("9690", np.zeros(t["n"])).sum())
 
         max_diff_io = float(np.max(np.abs(t["supply_cols"]["9310"] - t["va_rows"].get("9790", np.zeros(t["n"])))))
@@ -740,7 +838,6 @@ def get_drilldown(arg_json):
     if target_level not in IO_TABLES:
         return json_dumps_safe({"error": f"{LEVEL_LABELS.get(target_level, target_level)} 파일이 로드되지 않았습니다."})
 
-    # 대분류에 속한 대상 분류 코드 집합 추출
     field_map = {"mid83": "major_code", "minor165": "minor_code", "basic380": "basic_code"}
     target_field = field_map.get(target_level)
     if not target_field:
