@@ -600,7 +600,7 @@ def get_sector_detail(arg_json):
 
     return json_dumps_safe({
         "sector": sec,
-        "zero_output_warning": (x_j <= 0),
+        "zero_output_warning": bool(x_j <= 0),
         "kpi": {
             "output": safe_num(x_j, 0),
             "va": safe_num(va_j, 0),
@@ -652,7 +652,8 @@ def run_simulation(arg_json):
 
     order = np.argsort(-np.abs(dX))
     results = []
-    for i in order:
+    for idx_np in order:
+        i = int(idx_np)
         if abs(dX[i]) < 1e-6 and abs(dY[i]) < 1e-6:
             continue
         results.append({
@@ -685,7 +686,7 @@ def run_price_simulation(arg_json):
     req = json.loads(arg_json)
     level = req.get("level", "")
     model_type = req.get("model_type", "domestic_est")
-    shock_type = req.get("shock_type", "import")  # "import", "wage", "sector"
+    shock_type = req.get("shock_type", "import")
     pct = to_float(req.get("pct", 10.0))
     sector_code = req.get("sector_code", "")
 
@@ -698,7 +699,6 @@ def run_price_simulation(arg_json):
     rate = pct / 100.0
     note = ""
 
-    # 수입물가 충격은 수입투입행렬 Am이 필요하므로 국산거래표 추정 모형 사용
     eff_model = model_type
     if shock_type == "import" and model_type != "domestic_est":
         eff_model = "domestic_est"
@@ -728,7 +728,7 @@ def run_price_simulation(arg_json):
         idx_list = [i for i, s in enumerate(t["sectors"]) if s["code"] == sector_code]
         if not idx_list:
             return json_dumps_safe({"error": "선택한 산업을 찾을 수 없습니다."})
-        k = idx_list[0]
+        k = int(idx_list[0])
         exog_idx = k
         dp = np.zeros(n, dtype=np.float64)
         direct_arr = np.zeros(n, dtype=np.float64)
@@ -758,10 +758,9 @@ def run_price_simulation(arg_json):
 
     if exog_idx is not None:
         mask = np.array([i for i in range(n) if i != exog_idx], dtype=int)
-        sum_X_other = float(X[mask].sum())
+        sum_X_other = float(X[mask].sum()) if len(mask) > 0 else 0.0
         avg_other_pct = float((dp_pct[mask] * X[mask]).sum() / sum_X_other) if sum_X_other > 0 else 0.0
-        # 타 산업 기준 최대 상승
-        top_idx = int(mask[np.argmax(np.abs(dp_pct[mask]))]) if len(mask) else exog_idx
+        top_idx = int(mask[np.argmax(np.abs(dp_pct[mask]))]) if len(mask) > 0 else exog_idx
     else:
         avg_other_pct = float((direct_pct * X).sum() / sum_X) if sum_X > 0 else 0.0
         top_idx = int(np.argmax(np.abs(dp_pct))) if n > 0 else 0
@@ -770,29 +769,30 @@ def run_price_simulation(arg_json):
 
     order = np.argsort(-np.abs(dp_pct))
     results = []
-    for i in order:
+    for idx_np in order:
+        i = int(idx_np)
         results.append({
-            "code": t["sectors"][i]["code"],
-            "name": t["sectors"][i]["name"],
+            "code": str(t["sectors"][i]["code"]),
+            "name": str(t["sectors"][i]["name"]),
             "direct_pct": safe_num(direct_pct[i], 3),
             "indirect_pct": safe_num(indirect_pct[i], 3),
             "total_pct": safe_num(dp_pct[i], 3),
-            "is_exog": (exog_idx is not None and i == exog_idx)
+            "is_exog": bool(exog_idx is not None and i == exog_idx)
         })
 
     return json_dumps_safe({
-        "shock_label": shock_label,
-        "shock_type": shock_type,
-        "note": note,
+        "shock_label": str(shock_label),
+        "shock_type": str(shock_type),
+        "note": str(note),
         "kpi": {
             "avg_all_pct": safe_num(avg_all_pct, 3),
             "avg_sub_pct": safe_num(avg_other_pct, 3),
             "avg_sub_label": "타 산업 평균 파급률" if exog_idx is not None else "직접 원가상승 평균",
-            "top_code": t["sectors"][top_idx]["code"],
-            "top_name": t["sectors"][top_idx]["name"],
+            "top_code": str(t["sectors"][top_idx]["code"]),
+            "top_name": str(t["sectors"][top_idx]["name"]),
             "top_pct": safe_num(dp_pct[top_idx], 3),
-            "affected_cnt": affected_cnt,
-            "total_sectors": n
+            "affected_cnt": int(affected_cnt),
+            "total_sectors": int(n)
         },
         "results": results
     })
@@ -822,7 +822,7 @@ def verify_all_levels():
             "sum_supply_demand": safe_num(sum_sup, 0),
             "sum_va": safe_num(sum_va, 0),
             "max_error": safe_num(max_err, 2),
-            "passed": max_err < 5.0
+            "passed": bool(max_err < 5.0)
         })
     return json_dumps_safe({"rows": rows})
 
